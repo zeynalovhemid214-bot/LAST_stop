@@ -1,0 +1,6 @@
+{
+  "name": "LAST STOP",
+  "description": "LAST STOP — Birinci şəxs yanacaqdoldurma məntəqəsi və mağaza idarəetmə simulyatoru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -79,7 +79,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Gün {hud.dayCount}
             </span>
-            <span className="text-sm md:text-lg font-bold text-sky-300 tabular-nums leading-none">
+            <span
+              className={`text-sm md:text-lg font-bold tabular-nums leading-none ${
+                hud.isSleepTime ? 'text-amber-300' : 'text-sky-300'
+              }`}
+            >
               {hud.timeFormatted}
             </span>
           </div>
@@ -104,16 +108,22 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
 
-        {/* Top-Center Current Objective + Optional Co-op Pill */}
+        {/* Top-Center Current Objective / 02:00 Sleep Banner + Optional Co-op Pill */}
         <div className="flex flex-col items-center gap-1.5">
-          <div className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700/80 bg-[#10161f]/90 shadow-md max-w-md">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 shrink-0">
-              Hədəf:
-            </span>
-            <span className="text-xs font-semibold text-slate-100 truncate">
-              {hud.objectiveAz}
-            </span>
-          </div>
+          {hud.isSleepTime ? (
+            <div className="px-3.5 py-1.5 rounded-lg border border-amber-400/75 bg-[#1a1308]/95 text-amber-200 text-xs font-bold shadow-lg text-center">
+              Saat 02:00 · Zaman dayandı! Külbəyə (evə) gedib yatın (E)
+            </div>
+          ) : (
+            <div className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700/80 bg-[#10161f]/90 shadow-md max-w-md">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 shrink-0">
+                Hədəf:
+              </span>
+              <span className="text-xs font-semibold text-slate-100 truncate">
+                {hud.objectiveAz}
+              </span>
+            </div>
+          )}
 
           {multiplayer?.active && multiplayer.roomCode && (
             <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1 rounded-md border border-sky-500/40 bg-[#0d1520]/92 text-[10px] sm:text-[11px] font-bold text-slate-200 shadow whitespace-nowrap">
@@ -130,6 +140,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     : 'Ortaq gözlənilir (1/2)'}
                 </span>
               )}
+            </div>
+          )}
+
+          {hud.sleepReadyCount > 0 && hud.sleepNeededCount > 1 && (
+            <div className="px-3 py-1 rounded-md border border-indigo-400/55 bg-[#0f1629]/95 text-indigo-200 text-xs font-bold shadow">
+              Yatmaq üçün hazır: {hud.sleepReadyCount}/{hud.sleepNeededCount} — Ortağınız gözlənilir
             </div>
           )}
         </div>
@@ -303,6 +319,18 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               E
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sleep to 08:00 Wake-Up Overlay */}
+      {hud.isSleepingOverlay && (
+        <div className="fixed inset-0 z-40 bg-[#050811]/95 flex flex-col items-center justify-center gap-2 pointer-events-auto">
+          <div className="text-xl md:text-2xl font-black tracking-wide text-amber-300">
+            Gecəniz xeyrə qalsın...
+          </div>
+          <div className="text-sm font-semibold text-slate-300">
+            Sabah saat 08:00-da oyanacaqsınız
           </div>
         </div>
       )}

@@ -119,6 +119,7 @@ export function createInitialGameState(): PersistentGameState {
       expand_shop: false,
       store_appearance: false,
       extra_products: false,
+      car_wash: false,
       car_wash_auto: false,
       car_wash_expand: false,
     },
@@ -393,6 +394,10 @@ export function purchaseUpgrade(
   if (!def) {
     return { ok: false, errorAz: 'Naməlum təkmilləşdirmə.' };
   }
+  if (def.unlockUpgrade && !state.upgrades[def.unlockUpgrade]) {
+    const reqName = UPGRADE_MAP[def.unlockUpgrade]?.nameAz ?? 'lazımi təkmilləşdirmə';
+    return { ok: false, errorAz: `Əvvəl "${reqName}" təkmilləşdirməsini açın.` };
+  }
   if (state.level < def.requiredLevel) {
     return { ok: false, errorAz: `Səviyyə ${def.requiredLevel} tələb olunur.` };
   }
@@ -527,12 +532,57 @@ export function formatTimeOfDay(hours: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export const CURFEW_SLEEP_HOUR = 2.0; // 02:00 late night
+export const WAKE_UP_HOUR = 8.0; // 08:00 morning
+
+export function isTimeStoppedForSleep(timeOfDay: number): boolean {
+  return Math.abs(timeOfDay - CURFEW_SLEEP_HOUR) < 0.001;
+}
+
+export function canSleepNow(timeOfDay: number): boolean {
+  return isTimeStoppedForSleep(timeOfDay) || timeOfDay >= 22.0 || timeOfDay < 2.05;
+}
+
+export function advanceTimeUntilCurfew(
+  timeOfDay: number,
+  deltaHours: number,
+): { nextTime: number; hitCurfew: boolean } {
+  if (isTimeStoppedForSleep(timeOfDay)) {
+    return { nextTime: CURFEW_SLEEP_HOUR, hitCurfew: false };
+  }
+  const next = timeOfDay + Math.max(0, deltaHours);
+  if (timeOfDay < CURFEW_SLEEP_HOUR && next >= CURFEW_SLEEP_HOUR) {
+    return { nextTime: CURFEW_SLEEP_HOUR, hitCurfew: true };
+  }
+  if (next >= 24) {
+    const wrapped = next - 24;
+    if (wrapped >= CURFEW_SLEEP_HOUR) {
+      return { nextTime: CURFEW_SLEEP_HOUR, hitCurfew: true };
+    }
+    return { nextTime: wrapped, hitCurfew: false };
+  }
+  return { nextTime: next, hitCurfew: false };
+}
+
+export function applySleepAndWakeUp(
+  state: PersistentGameState,
+): { wages: number; upkeep: number; total: number } {
+  state.timeOfDay = WAKE_UP_HOUR;
+  state.dayCount += 1;
+  const costs = payDailyOperatingCosts(state);
+  state.satisfaction = Math.min(100, Math.round(state.satisfaction + 2));
+  return costs;
+}
+
 export function getCurrentObjectiveAz(
   state: PersistentGameState,
   waitingCheckoutCount: number,
   waitingPumpCount: number,
   waitingWashCount = 0,
 ): string {
+  if (isTimeStoppedForSleep(state.timeOfDay)) {
+    return 'Saat 02:00 oldu! Külbəyə (evə) gedib yatın (E)';
+  }
   if (waitingPumpCount > 0) {
     return 'Nasosda gözləyən avtomobilə yanacaq doldurun (E)';
   }
@@ -551,7 +601,9 @@ export function getCurrentObjectiveAz(
   if (!state.tutorialFlags.boughtUpgradeOnce && state.money >= 280) {
     return 'İdarəetmə panelindən (Tab) ilk təkmilləşdirməni alın';
   }
-  return 'Müştərilərə xidmət edin, avtoyumanı işlədin və biznesi böyüdün';
+  return state.upgrades.car_wash
+    ? 'Müştərilərə xidmət edin, avtoyumanı işlədin və biznesi böyüdün'
+    : 'Müştərilərə xidmət edin, qazanc toplayın və biznesi böyüdün';
 }
 
 export function serializeSaveData(state: PersistentGameState): string {
@@ -592,6 +644,10 @@ export function deserializeSaveData(raw: string | null): PersistentGameState | n
       if (typeof merged.retailPrices[pid] !== 'number') {
         merged.retailPrices[pid] = PRODUCTS[pid].defaultRetailPrice;
       }
+    }
+    // Backward compatibility: older saves with car_wash_auto/expand already had car_wash
+    if (merged.upgrades.car_wash_auto || merged.upgrades.car_wash_expand) {
+      merged.upgrades.car_wash = true;
     }
     return merged;
   } catch {

@@ -104,6 +104,7 @@ export interface WorldTickPayload {
   checkoutCustomerIds: string[];
   frontCart: CheckoutItem[];
   scannedCount: number;
+  sleepReadyIds?: string[];
 }
 
 export type CoopActionPayload =
@@ -124,7 +125,8 @@ export type CoopActionPayload =
   | { type: 'fire_staff'; role: StaffRole }
   | { type: 'set_product_price'; productId: ProductId; price: number }
   | { type: 'set_fuel_price'; price: number }
-  | { type: 'set_wash_price'; price: number };
+  | { type: 'set_wash_price'; price: number }
+  | { type: 'toggle_sleep_ready' };
 
 export type CoopActionRequest = CoopActionPayload & {
   reqId: string;
@@ -146,6 +148,7 @@ export interface WorldEventPayload {
   notificationAz?: string;
   playSound?: CoopSoundCue;
   burst?: { x: number; y: number; z: number; count: number; color: number };
+  triggerSleep?: boolean;
 }
 
 export interface StateSyncPayload {

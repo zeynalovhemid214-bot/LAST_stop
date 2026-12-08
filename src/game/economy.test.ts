@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceTimeUntilCurfew,
+  applySleepAndWakeUp,
   buyWholesaleBox,
   calculateDemandMultiplier,
   calculateFuelSaleTotal,
   calculateProfitMargin,
+  canSleepNow,
   completeCarWashSale,
   completeCheckoutSale,
   completeFuelSale,
@@ -14,6 +17,7 @@ import {
   fireStaff,
   formatTimeOfDay,
   hireStaff,
+  isTimeStoppedForSleep,
   payDailyOperatingCosts,
   payDailyStaffWages,
   purchaseUpgrade,
@@ -214,10 +218,20 @@ test('second pump attendant requires second_pump upgrade and has separate cost a
   assert.equal(state.money, 150);
 });
 
-test('car wash sale, auto bonus, expansion upgrade, and car_washer worker work properly', () => {
+test('car wash starts locked, unlocks later via upgrade, and gates auto/expand/car_washer worker', () => {
   const state = createInitialGameState();
-  state.money = 1800;
+  assert.equal(state.upgrades.car_wash, false);
+  state.money = 2600;
   state.level = 3;
+
+  // Before car_wash is unlocked, car_wash_auto, car_wash_expand, and car_washer are blocked
+  assert.equal(purchaseUpgrade(state, 'car_wash_auto').ok, false);
+  assert.equal(purchaseUpgrade(state, 'car_wash_expand').ok, false);
+  assert.equal(hireStaff(state, 'car_washer').ok, false);
+
+  // Unlock car_wash ($620)
+  assert.equal(purchaseUpgrade(state, 'car_wash').ok, true);
+  assert.equal(state.upgrades.car_wash, true);
 
   // Base wash at $14 -> profit = 14 - 3.5 = $10.50
   const wash1 = completeCarWashSale(state);
@@ -226,12 +240,11 @@ test('car wash sale, auto bonus, expansion upgrade, and car_washer worker work p
   assert.equal(state.carsWashed, 1);
   assert.equal(state.tutorialFlags.washedCarOnce, true);
 
-  // Hire car_washer ($400)
+  // Now hiring car_washer ($400) and buying car_wash_auto ($540) + car_wash_expand ($780) succeed
   const hireWasher = hireStaff(state, 'car_washer');
   assert.equal(hireWasher.ok, true);
   assert.equal(state.staff.car_washer, true);
 
-  // Buy car_wash_auto ($540) and car_wash_expand ($780)
   assert.equal(purchaseUpgrade(state, 'car_wash_auto').ok, true);
   assert.equal(purchaseUpgrade(state, 'car_wash_expand').ok, true);
 
@@ -240,6 +253,69 @@ test('car wash sale, auto bonus, expansion upgrade, and car_washer worker work p
   assert.equal(wash2.revenue, 17.5);
   assert.equal(wash2.profit, 14);
   assert.equal(state.carsWashed, 2);
+});
+
+test('time stops at 02:00 curfew, sleep wakes player at 08:00 next day, and cabin beds match offline vs co-op', () => {
+  // Wraps past midnight 23:57 -> 00:09, then stops cleanly at 02:00
+  const midnightStep = advanceTimeUntilCurfew(23.95, 0.2);
+  assert.equal(midnightStep.hitCurfew, false);
+  assert.ok(Math.abs(midnightStep.nextTime - 0.15) < 0.001);
+
+  const curfewStep = advanceTimeUntilCurfew(1.92, 0.2);
+  assert.equal(curfewStep.hitCurfew, true);
+  assert.equal(curfewStep.nextTime, 2.0);
+  assert.equal(isTimeStoppedForSleep(curfewStep.nextTime), true);
+
+  // Subsequent ticks remain frozen at 02:00
+  const frozenStep = advanceTimeUntilCurfew(curfewStep.nextTime, 0.5);
+  assert.equal(frozenStep.nextTime, 2.0);
+  assert.equal(frozenStep.hitCurfew, false);
+
+  // Sleep window checks
+  assert.equal(canSleepNow(14.0), false);
+  assert.equal(canSleepNow(22.5), true);
+  assert.equal(canSleepNow(2.0), true);
+
+  // Sleep & wake up advances to Day 2 at 08:00 and deducts daily upkeep ($28)
+  const state = createInitialGameState();
+  state.timeOfDay = 2.0;
+  const costs = applySleepAndWakeUp(state);
+  assert.equal(state.timeOfDay, 8.0);
+  assert.equal(state.dayCount, 2);
+  assert.equal(costs.total, 28);
+  assert.equal(state.money, 472);
+
+  // Offline mode: 1 bed collider only (bed_2 spot walkable); Co-op mode: both bed colliders active
+  const offlineColliders = buildStaticColliders({
+    extra_shelf: false,
+    refrigerator: false,
+    second_pump: false,
+    expand_shop: false,
+    isOnlineCoop: false,
+  });
+  const coopColliders = buildStaticColliders({
+    extra_shelf: false,
+    refrigerator: false,
+    second_pump: false,
+    expand_shop: false,
+    isOnlineCoop: true,
+  });
+  assert.equal(offlineColliders.find((c) => c.id === 'cabin_bed_1')?.enabled !== false, true);
+  assert.equal(offlineColliders.find((c) => c.id === 'cabin_bed_2')?.enabled !== false, false);
+  assert.equal(coopColliders.find((c) => c.id === 'cabin_bed_1')?.enabled !== false, true);
+  assert.equal(coopColliders.find((c) => c.id === 'cabin_bed_2')?.enabled !== false, true);
+
+  // Bed 2 spot is walkable offline (1 bed) and blocked in co-op (2 beds)
+  const offlineBed2Walk = resolveCircleCollisions(-16.9, -10.6, 0.42, offlineColliders, WORLD_BOUNDS);
+  assert.equal(offlineBed2Walk.x, -16.9);
+  assert.equal(offlineBed2Walk.z, -10.6);
+  const coopBed2Walk = resolveCircleCollisions(-16.9, -10.6, 0.42, coopColliders, WORLD_BOUNDS);
+  assert.ok(coopBed2Walk.x !== -16.9 || coopBed2Walk.z !== -10.6);
+
+  // Cabin front doorway at x=-18.5, z=-7.6 must be walkable
+  const cabinDoorWalk = resolveCircleCollisions(-18.5, -7.6, 0.42, offlineColliders, WORLD_BOUNDS);
+  assert.equal(cabinDoorWalk.x, -18.5);
+  assert.equal(cabinDoorWalk.z, -7.6);
 });
 
 

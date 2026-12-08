@@ -17,6 +17,7 @@ export type UpgradeId =
   | 'expand_shop'
   | 'store_appearance'
   | 'extra_products'
+  | 'car_wash'
   | 'car_wash_auto'
   | 'car_wash_expand';
 
@@ -61,6 +62,7 @@ export interface UpgradeDefinition {
   descriptionAz: string;
   price: number;
   requiredLevel: number;
+  unlockUpgrade?: UpgradeId;
 }
 
 export interface ShelfSlotState {
@@ -157,4 +159,8 @@ export interface HudSnapshot {
   activeCarWash: ActiveCarWashHud | null;
   checkout: ActiveCheckoutHud;
   notificationAz: string | null;
+  isSleepTime: boolean;
+  isSleepingOverlay: boolean;
+  sleepReadyCount: number;
+  sleepNeededCount: number;
 }

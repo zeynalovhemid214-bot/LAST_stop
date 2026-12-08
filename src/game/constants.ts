@@ -157,11 +157,19 @@ export const UPGRADES: UpgradeDefinition[] = [
     requiredLevel: 2,
   },
   {
+    id: 'car_wash',
+    nameAz: 'Avtoyuma Məntəqəsi',
+    descriptionAz: 'Məntəqənin yanında maşın yuma boksu tikir və əlavə gəlir mənbəyi açır.',
+    price: 620,
+    requiredLevel: 2,
+  },
+  {
     id: 'car_wash_auto',
     nameAz: 'Avtomatik Fırça və Köpük',
     descriptionAz: 'Avtoyuma sürətini 2 dəfə artırır və yuma qiymətinə +25% keyfiyyət bonusu verir.',
     price: 540,
-    requiredLevel: 2,
+    requiredLevel: 3,
+    unlockUpgrade: 'car_wash',
   },
   {
     id: 'second_pump',
@@ -176,6 +184,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     descriptionAz: 'Maşın yuma sahəsini genişləndirərək eyni anda 2 avtomobil üçün əlavə boks açır.',
     price: 780,
     requiredLevel: 3,
+    unlockUpgrade: 'car_wash',
   },
   {
     id: 'expand_shop',
@@ -225,6 +234,7 @@ export const STAFF_DEFINITIONS: StaffDefinition[] = [
     dailyWage: 42,
     shirtColor: 0x0284c7,
     accentColor: 0x67e8f9,
+    unlockUpgrade: 'car_wash',
   },
   {
     id: 'cashier',

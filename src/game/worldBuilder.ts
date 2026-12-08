@@ -13,7 +13,8 @@ export type InteractTargetType =
   | 'shelf'
   | 'checkout'
   | 'pump'
-  | 'car_wash';
+  | 'car_wash'
+  | 'bed';
 
 export interface InteractableMeta {
   type: InteractTargetType;
@@ -87,6 +88,7 @@ export interface BuiltWorld {
   updateShelfMeshes: (state: PersistentGameState) => void;
   updateStorageCrates: (state: PersistentGameState) => void;
   updateUpgradesVisibility: (state: PersistentGameState) => void;
+  setHomeBedCount: (count: 1 | 2) => void;
   updatePumpDisplay: (
     pumpId: string,
     liters: number,
@@ -538,6 +540,210 @@ function buildDisplayShelf(
   group.add(hitMesh);
 
   return { shelfId, group, slotGroups };
+}
+
+function buildCabinBed(bedId: string, blanketColor: number): THREE.Group {
+  const bed = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.78 });
+  const sheetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+  const blanketMat = new THREE.MeshStandardMaterial({ color: blanketColor, roughness: 0.82 });
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.24, 2.05), woodMat);
+  frame.position.y = 0.18;
+  frame.castShadow = true;
+
+  const headboard = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.65, 0.1), woodMat);
+  headboard.position.set(0, 0.48, -0.97);
+  headboard.castShadow = true;
+
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.16, 1.9), sheetMat);
+  mattress.position.set(0, 0.36, 0.02);
+
+  const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.18, 1.32), blanketMat);
+  blanket.position.set(0, 0.37, 0.3);
+
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.36), sheetMat);
+  pillow.position.set(0, 0.48, -0.68);
+
+  const hitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1.35, 1.15, 2.2),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  hitBox.position.y = 0.55;
+  hitBox.userData.interact = { type: 'bed', id: bedId } satisfies InteractableMeta;
+
+  bed.add(frame, headboard, mattress, blanket, pillow, hitBox);
+  return bed;
+}
+
+function buildHomeCabin(
+  emissiveFixtures: THREE.MeshStandardMaterial[],
+): { group: THREE.Group; bed1: THREE.Group; bed2: THREE.Group; signTexture: THREE.CanvasTexture } {
+  const group = new THREE.Group();
+  group.position.set(-18.5, 0, -10.0);
+
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 });
+  const woodWallMat = new THREE.MeshStandardMaterial({ color: 0x8b5a3c, roughness: 0.85 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.82 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.75 });
+  const warmGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: new THREE.Color(0xfbbf24),
+    emissiveIntensity: 0.75,
+    roughness: 0.3,
+  });
+  emissiveFixtures.push(warmGlowMat);
+
+  // Foundation slab & interior wood floor
+  const foundation = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.12, 5.0), stoneMat);
+  foundation.position.y = 0.06;
+  foundation.receiveShadow = true;
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.04, 4.6), floorMat);
+  floor.position.y = 0.12;
+  floor.receiveShadow = true;
+
+  // Cozy rug in the center
+  const rug = new THREE.Mesh(
+    new THREE.BoxGeometry(2.1, 0.015, 2.2),
+    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.92 }),
+  );
+  rug.position.set(0, 0.145, 0.1);
+
+  // Walls (doorway opening on +Z face: local x = -0.75..+0.75)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.7, 0.24), woodWallMat);
+  backWall.position.set(0, 1.4, -2.35);
+  backWall.castShadow = true;
+  backWall.receiveShadow = true;
+
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.7, 4.9), woodWallMat);
+  leftWall.position.set(-2.6, 1.4, 0);
+  leftWall.castShadow = true;
+
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.7, 4.9), woodWallMat);
+  rightWall.position.set(2.6, 1.4, 0);
+  rightWall.castShadow = true;
+
+  const frontLeft = new THREE.Mesh(new THREE.BoxGeometry(1.95, 2.7, 0.24), woodWallMat);
+  frontLeft.position.set(-1.72, 1.4, 2.35);
+  frontLeft.castShadow = true;
+
+  const frontRight = new THREE.Mesh(new THREE.BoxGeometry(1.95, 2.7, 0.24), woodWallMat);
+  frontRight.position.set(1.72, 1.4, 2.35);
+  frontRight.castShadow = true;
+
+  const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.65, 0.26), woodWallMat);
+  frontHeader.position.set(0, 2.42, 2.35);
+
+  // Door jambs + porch step
+  const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.15, 0.28), trimMat);
+  jambL.position.set(-0.76, 1.12, 2.35);
+  const jambR = jambL.clone();
+  jambR.position.x = 0.76;
+  const porchStep = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.75), stoneMat);
+  porchStep.position.set(0, 0.05, 2.78);
+
+  // Glowing cozy windows (front right & front left)
+  const winL = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.75, 0.08), warmGlowMat);
+  winL.position.set(-1.7, 1.45, 2.45);
+  const winR = winL.clone();
+  winR.position.x = 1.7;
+
+  // Porch awning + lantern + interior ceiling lamp
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.1, 0.9), roofMat);
+  awning.position.set(0, 2.38, 2.78);
+  awning.rotation.x = 0.15;
+  const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), warmGlowMat);
+  lantern.position.set(0.95, 2.05, 2.55);
+  const ceilingLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.12, 10), warmGlowMat);
+  ceilingLamp.position.set(0, 2.62, 0);
+
+  // Pitched cabin gable roof
+  const roofLeft = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.16, 5.5), roofMat);
+  roofLeft.position.set(-1.42, 3.15, 0);
+  roofLeft.rotation.z = 0.34;
+  roofLeft.castShadow = true;
+  const roofRight = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.16, 5.5), roofMat);
+  roofRight.position.set(1.42, 3.15, 0);
+  roofRight.rotation.z = -0.34;
+  roofRight.castShadow = true;
+  const gableFill = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.45, 4.7), woodWallMat);
+  gableFill.position.set(0, 2.82, 0);
+
+  // "EVİMİZ" wooden sign above entrance
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 256;
+  signCanvas.height = 96;
+  const ctx = signCanvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#3e2723';
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, 246, 86);
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EVİMİZ', 128, 49);
+  }
+  const signTexture = new THREE.CanvasTexture(signCanvas);
+  signTexture.colorSpace = THREE.SRGBColorSpace;
+  const signMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 0.48, 0.08),
+    new THREE.MeshStandardMaterial({
+      map: signTexture,
+      emissiveMap: signTexture,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+    }),
+  );
+  signMesh.position.set(0, 2.75, 2.52);
+
+  // Nightstand between the two beds
+  const nightstand = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.52, 0.55), trimMat);
+  nightstand.position.set(0, 0.38, -1.78);
+  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.22, 8), warmGlowMat);
+  lampShade.position.set(0, 0.78, -1.78);
+
+  // Beds: Bed 1 (left, always visible) & Bed 2 (right, online co-op only)
+  const bed1 = buildCabinBed('bed_1', 0xd97706);
+  bed1.position.set(-1.6, 0.12, -0.75);
+
+  const bed2 = buildCabinBed('bed_2', 0x0284c7);
+  bed2.position.set(1.6, 0.12, -0.75);
+  bed2.visible = false;
+
+  group.add(
+    foundation,
+    floor,
+    rug,
+    backWall,
+    leftWall,
+    rightWall,
+    frontLeft,
+    frontRight,
+    frontHeader,
+    jambL,
+    jambR,
+    porchStep,
+    winL,
+    winR,
+    awning,
+    lantern,
+    ceilingLamp,
+    roofLeft,
+    roofRight,
+    gableFill,
+    signMesh,
+    nightstand,
+    lampShade,
+    bed1,
+    bed2,
+  );
+
+  return { group, bed1, bed2, signTexture };
 }
 
 export function buildGasStationWorld(
@@ -1074,10 +1280,15 @@ export function buildGasStationWorld(
   root.add(storeGroup);
 
   // 4b. Car Wash Station (Avtoyuma: wash_1 at x=14.6, wash_2 at x=19.6)
-  const wash1 = buildCarWashBay('wash_1', 14.6, -6.5, textures, true);
+  const wash1 = buildCarWashBay('wash_1', 14.6, -6.5, textures, false);
   const wash2 = buildCarWashBay('wash_2', 19.6, -6.5, textures, false);
+  wash1.group.visible = false;
   wash2.group.visible = false;
   root.add(wash1.group, wash2.group);
+
+  // 4c. Home Cabin / Rest Shelter ("EVİMİZ" at x=-18.5, z=-10.0)
+  const homeCabin = buildHomeCabin(emissiveFixtures);
+  root.add(homeCabin.group);
 
   // 5. Outdoor Streetlights & Night Lighting Rig
   const streetPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.6 });
@@ -1184,10 +1395,13 @@ export function buildGasStationWorld(
     pump2.group.visible = state.upgrades.second_pump;
     island2Group.visible = state.upgrades.second_pump;
     pump2.active = state.upgrades.second_pump;
-    wash2.group.visible = state.upgrades.car_wash_expand;
-    wash2.active = state.upgrades.car_wash_expand;
-    wash1.foamArch.visible = state.upgrades.car_wash_auto;
-    wash2.foamArch.visible = state.upgrades.car_wash_auto;
+    wash1.group.visible = state.upgrades.car_wash;
+    wash1.active = state.upgrades.car_wash;
+    wash2.group.visible = state.upgrades.car_wash && state.upgrades.car_wash_expand;
+    wash2.active = state.upgrades.car_wash && state.upgrades.car_wash_expand;
+    wash1.foamArch.visible = state.upgrades.car_wash && state.upgrades.car_wash_auto;
+    wash2.foamArch.visible =
+      state.upgrades.car_wash && state.upgrades.car_wash_expand && state.upgrades.car_wash_auto;
     expandAnnex.visible = state.upgrades.expand_shop;
     leftDoorBlocker.visible = !state.upgrades.expand_shop;
     neonTrim.visible = state.upgrades.store_appearance;
@@ -1224,6 +1438,11 @@ export function buildGasStationWorld(
     totemTexture.needsUpdate = true;
   };
 
+  const setHomeBedCount = (count: 1 | 2) => {
+    homeCabin.bed1.visible = true;
+    homeCabin.bed2.visible = count === 2;
+  };
+
   return {
     root,
     interactables,
@@ -1255,6 +1474,7 @@ export function buildGasStationWorld(
     updateShelfMeshes,
     updateStorageCrates,
     updateUpgradesVisibility,
+    setHomeBedCount,
     updatePumpDisplay,
     updateCarWashDisplay,
     updateTotemPrice,
@@ -1264,6 +1484,7 @@ export function buildGasStationWorld(
       wash1.displayTexture.dispose();
       wash2.displayTexture.dispose();
       totemTexture.dispose();
+      homeCabin.signTexture.dispose();
       disposableGeometries.forEach((g) => g.dispose());
       disposableMaterials.forEach((m) => m.dispose());
     },

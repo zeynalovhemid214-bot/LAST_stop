@@ -10,9 +10,12 @@ import {
   WORLD_BOUNDS,
 } from './constants';
 import {
+  advanceTimeUntilCurfew,
+  applySleepAndWakeUp,
   buyWholesaleBox,
   calculateEffectiveCarWashPrice,
   calculateFuelSaleTotal,
+  canSleepNow,
   completeCarWashSale,
   completeCheckoutSale,
   completeFuelSale,
@@ -24,7 +27,7 @@ import {
   getCurrentObjectiveAz,
   getTotalShelfStock,
   hireStaff,
-  payDailyOperatingCosts,
+  isTimeStoppedForSleep,
   purchaseUpgrade,
   restockShelfWithProduct,
   serializeSaveData,
@@ -195,6 +198,9 @@ export class GasStationEngine {
   private hudEmitTimer = 0;
   private autosaveTimer = 0;
   private titlePanAngle = 0;
+  private curfewNotifiedThisNight = false;
+  private sleepingOverlayTimer = 0;
+  private sleepReadyIds = new Set<string>();
 
   // Online Co-op Multiplayer State
   private mpRole: 'none' | 'host' | 'guest' = 'none';
@@ -463,8 +469,9 @@ export class GasStationEngine {
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.modalOpen) return;
     if (!this.pointerLocked && !this.isDraggingLook) return;
+    if (Math.abs(e.movementX) > 160 || Math.abs(e.movementY) > 160) return;
     const sens = 0.0022 * this.settings.mouseSensitivity;
     this.playerYaw -= e.movementX * sens;
     this.playerPitch = THREE.MathUtils.clamp(
@@ -536,6 +543,9 @@ export class GasStationEngine {
     this.carriedUnits = 0;
     this.scannedForCurrentCustomer = 0;
     this.lastAppliedWorldSeq = -1;
+    this.sleepReadyIds.clear();
+    this.sleepingOverlayTimer = 0;
+    this.curfewNotifiedThisNight = isTimeStoppedForSleep(nextState.timeOfDay);
     this.guestCustomerTargets.clear();
     this.guestVehicleTargets.clear();
     this.guestWorkerTargets.clear();
@@ -594,6 +604,8 @@ export class GasStationEngine {
     this.remoteMoveEmitTimer = 0;
     this.worldTickTimer = 0;
     this.lastAppliedWorldSeq = -1;
+    this.sleepReadyIds.clear();
+    this.sleepingOverlayTimer = 0;
 
     if (cfg.role === 'none') {
       this.clearRemotePlayers();
@@ -601,6 +613,7 @@ export class GasStationEngine {
       this.guestVehicleTargets.clear();
       this.guestWorkerTargets.clear();
     }
+    this.syncWorldFromState();
   }
 
   public isGuestMode(): boolean {
@@ -620,11 +633,23 @@ export class GasStationEngine {
   }
 
   public removeRemotePlayer(clientId: string): void {
+    this.sleepReadyIds.delete(clientId);
     const actor = this.remotePlayers.get(clientId);
-    if (!actor) return;
-    this.scene.remove(actor.group);
-    disposeRemotePlayer(actor);
-    this.remotePlayers.delete(clientId);
+    if (actor) {
+      this.scene.remove(actor.group);
+      disposeRemotePlayer(actor);
+      this.remotePlayers.delete(clientId);
+    }
+    if (
+      this.mpRole === 'host' &&
+      this.remotePlayers.size === 0 &&
+      this.sleepReadyIds.has(this.localClientId) &&
+      canSleepNow(this.state.timeOfDay)
+    ) {
+      this.executeSleepAndWakeUp();
+      return;
+    }
+    this.emitHud();
   }
 
   public upsertRemotePlayerTransform(payload: PlayerTransformPayload): void {
@@ -723,10 +748,12 @@ export class GasStationEngine {
   }
 
   public syncWorldFromState(): void {
-    this.colliders = buildStaticColliders(this.state.upgrades);
+    const isOnlineCoop = this.mpRole !== 'none';
+    this.colliders = buildStaticColliders({ ...this.state.upgrades, isOnlineCoop });
     this.world.updateShelfMeshes(this.state);
     this.world.updateStorageCrates(this.state);
     this.world.updateUpgradesVisibility(this.state);
+    this.world.setHomeBedCount(isOnlineCoop ? 2 : 1);
     this.world.updateTotemPrice(this.state.fuelRetailPrice);
     this.syncWorkersFromState();
     for (const pid of ['pump_1', 'pump_2']) {
@@ -861,6 +888,13 @@ export class GasStationEngine {
 
       this.updateParticles(dt);
 
+      if (this.sleepingOverlayTimer > 0) {
+        this.sleepingOverlayTimer = Math.max(0, this.sleepingOverlayTimer - dt);
+        if (this.sleepingOverlayTimer === 0) {
+          this.emitHud();
+        }
+      }
+
       if (this.notificationTimer > 0) {
         this.notificationTimer -= dt;
         if (this.notificationTimer <= 0) {
@@ -895,6 +929,12 @@ export class GasStationEngine {
   }
 
   private updatePlayer(dt: number): void {
+    if (this.sleepingOverlayTimer > 0) {
+      this.camera.position.set(this.playerPos.x, 1.68, this.playerPos.z);
+      _euler.set(this.playerPitch, this.playerYaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(_euler);
+      return;
+    }
     let moveForward = 0;
     let moveRight = 0;
     if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) moveForward += 1;
@@ -941,15 +981,25 @@ export class GasStationEngine {
     this.camera.quaternion.setFromEuler(_euler);
   }
 
+  private isObjectWorldVisible(obj: THREE.Object3D): boolean {
+    let curr: THREE.Object3D | null = obj;
+    while (curr) {
+      if (!curr.visible) return false;
+      curr = curr.parent;
+    }
+    return true;
+  }
+
   private updateRaycastPrompt(): void {
     this.raycaster.setFromCamera(this.centerNDC, this.camera);
     this.raycaster.far = 3.4;
     const hits = this.raycaster.intersectObjects(this.world.interactables, false);
-    if (hits.length > 0 && hits[0].object.visible) {
-      const meta = hits[0].object.userData.interact as InteractableMeta | undefined;
+    for (const hit of hits) {
+      if (!this.isObjectWorldVisible(hit.object)) continue;
+      const meta = hit.object.userData.interact as InteractableMeta | undefined;
       if (meta) {
         this.currentTarget = meta;
-        this.currentTargetDist = hits[0].distance;
+        this.currentTargetDist = hit.distance;
         return;
       }
     }
@@ -999,8 +1049,18 @@ export class GasStationEngine {
     if (ev.burst) {
       this.spawnParticleBurst(ev.burst.x, ev.burst.y, ev.burst.z, ev.burst.count, ev.burst.color);
     }
+    if (ev.triggerSleep) {
+      this.sleepingOverlayTimer = 1.25;
+      this.sleepReadyIds.clear();
+      this.curfewNotifiedThisNight = false;
+      this.playerPos.set(-17.3, 1.68, -8.5);
+      this.playerYaw = Math.PI;
+      this.playerPitch = -0.02;
+    }
     if (ev.notificationAz) {
       this.notify(ev.notificationAz, ev.playSound === 'upgrade');
+    } else if (ev.triggerSleep) {
+      this.emitHud();
     }
   }
 
@@ -1266,6 +1326,40 @@ export class GasStationEngine {
       return { reqId: req.reqId, targetId: req.senderId, ok: true };
     }
 
+    if (req.type === 'toggle_sleep_ready') {
+      if (!canSleepNow(this.state.timeOfDay)) {
+        return {
+          reqId: req.reqId,
+          targetId: req.senderId,
+          ok: false,
+          notificationAz: 'Yatmaq üçün gecə (22:00 - 02:00) olmalıdır.',
+        };
+      }
+      const res = this.handleSleepToggle(req.senderId);
+      if (res.completed) {
+        return { reqId: req.reqId, targetId: req.senderId, ok: true };
+      }
+      if (res.readyNow) {
+        this.notify(
+          `Ortağınız külbədə yatmağa hazırdır (${res.readyCount}/${res.neededCount}). Evə gedib yatın (E).`,
+        );
+        this.emitHud();
+        return {
+          reqId: req.reqId,
+          targetId: req.senderId,
+          ok: true,
+          notificationAz: `Yatmaq üçün hazırsınız (${res.readyCount}/${res.neededCount}). Ortağınız gözlənilir.`,
+        };
+      }
+      this.emitHud();
+      return {
+        reqId: req.reqId,
+        targetId: req.senderId,
+        ok: true,
+        notificationAz: 'Yatmaq gözləməsindən çıxdınız.',
+      };
+    }
+
     return {
       reqId: (req as CoopActionRequest).reqId,
       targetId: (req as CoopActionRequest).senderId,
@@ -1320,6 +1414,11 @@ export class GasStationEngine {
 
       if (target.type === 'car_wash') {
         this.sendCoopAction({ type: 'interact_car_wash', bayId: target.id });
+        return;
+      }
+
+      if (target.type === 'bed') {
+        this.sendCoopAction({ type: 'toggle_sleep_ready' });
       }
       return;
     }
@@ -1498,20 +1597,97 @@ export class GasStationEngine {
         this.notify('Bu avtoyuma boksunda avtomobil gözləmir.');
       }
       this.emitHud();
+      return;
+    }
+
+    if (target.type === 'bed') {
+      if (!canSleepNow(this.state.timeOfDay)) {
+        this.notify('Yatmaq üçün gecə (22:00 - 02:00) olmalıdır.');
+        return;
+      }
+      const res = this.handleSleepToggle(this.localClientId);
+      if (!res.completed) {
+        if (res.readyNow) {
+          this.notify(`Yatmaq üçün hazırsınız (${res.readyCount}/${res.neededCount}). Ortağınız gözlənilir.`);
+          if (this.mpRole === 'host') {
+            this.onBroadcastWorldEvent?.({
+              notificationAz: `Ortağınız külbədə yatmağa hazırdır (${res.readyCount}/${res.neededCount}). Evə gedib yatın (E).`,
+            });
+          }
+        } else {
+          this.notify('Yatmaq gözləməsindən çıxdınız.');
+        }
+        this.emitHud();
+      }
     }
   }
 
+  private handleSleepToggle(senderId: string): {
+    completed: boolean;
+    readyNow: boolean;
+    readyCount: number;
+    neededCount: number;
+  } {
+    const neededCount = this.mpRole === 'host' ? Math.max(1, 1 + this.remotePlayers.size) : 1;
+    if (neededCount <= 1) {
+      this.executeSleepAndWakeUp();
+      return { completed: true, readyNow: false, readyCount: 0, neededCount: 1 };
+    }
+    let readyNow = false;
+    if (this.sleepReadyIds.has(senderId)) {
+      this.sleepReadyIds.delete(senderId);
+    } else {
+      this.sleepReadyIds.add(senderId);
+      readyNow = true;
+    }
+    if (this.sleepReadyIds.size >= neededCount) {
+      this.executeSleepAndWakeUp();
+      return { completed: true, readyNow: true, readyCount: neededCount, neededCount };
+    }
+    return { completed: false, readyNow, readyCount: this.sleepReadyIds.size, neededCount };
+  }
+
+  private executeSleepAndWakeUp(): void {
+    const costs = applySleepAndWakeUp(this.state);
+    this.curfewNotifiedThisNight = false;
+    this.sleepReadyIds.clear();
+    this.sleepingOverlayTimer = 1.25;
+    this.playerPos.set(-18.5, 1.68, -8.5);
+    this.playerYaw = Math.PI;
+    this.playerPitch = -0.02;
+    this.sound.playDoorChime();
+    const note = `Sabahınız xeyir! Gün ${this.state.dayCount} · 08:00 (Gündəlik xərc: -$${costs.total.toFixed(2)})`;
+    this.notify(note);
+    this.updateLightingForTime();
+    this.saveToLocalStorage();
+    this.broadcastHostStateIfNeeded();
+    if (this.mpRole === 'host') {
+      this.onBroadcastWorldEvent?.({
+        playSound: 'chime',
+        triggerSleep: true,
+        notificationAz: note,
+      });
+    }
+    this.emitHud();
+  }
+
   private updateTimeAndLighting(dt: number): void {
-    // 1 real second = 3 in-game minutes (12 min per real 4s -> full 24h cycle in ~8 min)
-    this.state.timeOfDay += dt * 0.05;
-    if (this.state.timeOfDay >= 24) {
-      this.state.timeOfDay -= 24;
-      this.state.dayCount += 1;
-      const costs = payDailyOperatingCosts(this.state);
-      const note = `Yeni gün! Gündəlik xərclər: -$${costs.total.toFixed(2)} (İcarə: $${costs.upkeep.toFixed(0)}, Maaş: $${costs.wages.toFixed(0)})`;
+    // 1 real second = 3 in-game minutes; freezes at 02:00 until players sleep in the cabin
+    const { nextTime, hitCurfew } = advanceTimeUntilCurfew(this.state.timeOfDay, dt * 0.05);
+    this.state.timeOfDay = nextTime;
+    if (nextTime >= 3.0 && nextTime < 23.0) {
+      this.curfewNotifiedThisNight = false;
+    }
+    if (hitCurfew && !this.curfewNotifiedThisNight) {
+      this.curfewNotifiedThisNight = true;
+      const note = 'Saat 02:00 oldu! Zaman dayandı — evinizə (külbəyə) gedib yatın (E).';
+      this.sound.playDoorChime();
       this.notify(note);
+      this.saveToLocalStorage();
       this.broadcastHostStateIfNeeded();
-      if (this.mpRole === 'host') this.onBroadcastWorldEvent?.({ notificationAz: note });
+      if (this.mpRole === 'host') {
+        this.onBroadcastWorldEvent?.({ playSound: 'chime', notificationAz: note });
+      }
     }
     this.updateLightingForTime();
   }
@@ -1525,7 +1701,9 @@ export class GasStationEngine {
       'stocker',
     ];
     for (const role of roles) {
-      const unlocked = role !== 'pump_attendant_2' || Boolean(this.state.upgrades.second_pump);
+      const unlocked =
+        (role !== 'pump_attendant_2' || Boolean(this.state.upgrades.second_pump)) &&
+        (role !== 'car_washer' || Boolean(this.state.upgrades.car_wash));
       const hired = unlocked && Boolean(this.state.staff[role]);
       const existing = this.workers[role];
       if (hired && !existing) {
@@ -1656,7 +1834,7 @@ export class GasStationEngine {
     }
 
     // 1b. Car Washer (Avtoyuma İşçisi)
-    const carWasher = this.workers.car_washer;
+    const carWasher = this.state.upgrades.car_wash ? this.workers.car_washer : undefined;
     if (carWasher) {
       const moving = this.animateWorkerWalk(carWasher, dt);
       if (!moving) {
@@ -2182,14 +2360,16 @@ export class GasStationEngine {
         this.fuelCarSpawnTimer = 9.5;
       }
 
-      this.carWashSpawnTimer -= dt;
-      if (this.carWashSpawnTimer <= 0) {
-        if (!this.washSim.wash_1.car) {
-          this.spawnCarWashCustomerCar('wash_1');
-        } else if (this.state.upgrades.car_wash_expand && !this.washSim.wash_2.car) {
-          this.spawnCarWashCustomerCar('wash_2');
+      if (this.state.upgrades.car_wash) {
+        this.carWashSpawnTimer -= dt;
+        if (this.carWashSpawnTimer <= 0) {
+          if (!this.washSim.wash_1.car) {
+            this.spawnCarWashCustomerCar('wash_1');
+          } else if (this.state.upgrades.car_wash_expand && !this.washSim.wash_2.car) {
+            this.spawnCarWashCustomerCar('wash_2');
+          }
+          this.carWashSpawnTimer = 11.5;
         }
-        this.carWashSpawnTimer = 11.5;
       }
     }
 
@@ -2439,6 +2619,19 @@ export class GasStationEngine {
       return { text: 'Avtoyuma boksu (Avtomobil gözlənilir)', key: null };
     }
 
+    if (t.type === 'bed') {
+      if (!canSleepNow(this.state.timeOfDay)) {
+        return { text: 'Yataq (Gecə 22:00 - 02:00 arası yatmaq olar)', key: null };
+      }
+      if (this.sleepReadyIds.has(this.localClientId)) {
+        return { text: 'Hazırsınız · Yatmağı ləğv et', key: 'E' };
+      }
+      if (this.mpRole !== 'none' && this.remotePlayers.size > 0) {
+        return { text: 'Yatmağa hazırlaş (Saat 08:00-a keç)', key: 'E' };
+      }
+      return { text: 'Yat və səhər 08:00-da oyan', key: 'E' };
+    }
+
     return { text: null, key: null };
   }
 
@@ -2485,6 +2678,8 @@ export class GasStationEngine {
     const waitingWashCount = Object.values(this.washSim).filter(
       (w) => w.status === 'ready' || w.status === 'awaiting_payment',
     ).length;
+    const sleepNeededCount =
+      this.mpRole !== 'none' ? Math.max(1, 1 + this.remotePlayers.size) : 1;
 
     this.onHudUpdate({
       money: this.state.money,
@@ -2492,6 +2687,10 @@ export class GasStationEngine {
       dayCount: this.state.dayCount,
       timeFormatted: formatTimeOfDay(this.state.timeOfDay),
       isNight: this.state.timeOfDay < 6.5 || this.state.timeOfDay > 18.5,
+      isSleepTime: isTimeStoppedForSleep(this.state.timeOfDay),
+      isSleepingOverlay: this.sleepingOverlayTimer > 0,
+      sleepReadyCount: this.sleepReadyIds.size,
+      sleepNeededCount,
       satisfaction: this.state.satisfaction,
       objectiveAz: getCurrentObjectiveAz(
         this.state,
@@ -2666,6 +2865,7 @@ export class GasStationEngine {
       checkoutCustomerIds: this.checkoutQueue.map((c) => c.id),
       frontCart: front ? front.cart : [],
       scannedCount: this.scannedForCurrentCustomer,
+      sleepReadyIds: Array.from(this.sleepReadyIds),
     };
   }
 
@@ -2685,6 +2885,14 @@ export class GasStationEngine {
 
     this.state.timeOfDay = tick.timeOfDay;
     this.state.dayCount = tick.dayCount;
+    this.sleepReadyIds = new Set(tick.sleepReadyIds ?? []);
+    if (isTimeStoppedForSleep(tick.timeOfDay)) {
+      if (!this.curfewNotifiedThisNight) {
+        this.curfewNotifiedThisNight = true;
+      }
+    } else if (tick.timeOfDay >= 3.0) {
+      this.curfewNotifiedThisNight = false;
+    }
     this.updateLightingForTime();
 
     // 1. Reconcile customers

@@ -75,7 +75,9 @@ export function buildStaticColliders(upgrades: {
   refrigerator: boolean;
   second_pump: boolean;
   expand_shop: boolean;
+  car_wash?: boolean;
   car_wash_expand?: boolean;
+  isOnlineCoop?: boolean;
 }): AABB[] {
   const list: AABB[] = [
     // Store Back Wall (z = -12.5)
@@ -143,14 +145,52 @@ export function buildStaticColliders(upgrades: {
       enabled: upgrades.second_pump,
     },
     // Car Wash Control Kiosk (x=11.6..12.6, z=-7.2..-5.8) & Bay 1 Side Posts
-    { id: 'car_wash_kiosk', minX: 11.5, maxX: 12.6, minZ: -7.2, maxZ: -5.8 },
-    { id: 'car_wash_1_post_l', minX: 12.3, maxX: 12.8, minZ: -9.2, maxZ: -8.7 },
-    { id: 'car_wash_1_post_r', minX: 16.4, maxX: 16.9, minZ: -9.2, maxZ: -8.7 },
+    {
+      id: 'car_wash_kiosk',
+      minX: 11.5,
+      maxX: 12.6,
+      minZ: -7.2,
+      maxZ: -5.8,
+      enabled: Boolean(upgrades.car_wash),
+    },
+    {
+      id: 'car_wash_1_post_l',
+      minX: 12.3,
+      maxX: 12.8,
+      minZ: -9.2,
+      maxZ: -8.7,
+      enabled: Boolean(upgrades.car_wash),
+    },
+    {
+      id: 'car_wash_1_post_r',
+      minX: 16.4,
+      maxX: 16.9,
+      minZ: -9.2,
+      maxZ: -8.7,
+      enabled: Boolean(upgrades.car_wash),
+    },
     // Price Totem near highway
     { id: 'price_totem', minX: -14.8, maxX: -13.2, minZ: 10.6, maxZ: 12.2 },
+
+    // Home Cabin (x: -21.2..-15.8, z: -12.4..-7.6, doorway x: -19.25..-17.75 at z=-7.6)
+    { id: 'cabin_back_wall', minX: -21.35, maxX: -15.65, minZ: -12.6, maxZ: -12.15 },
+    { id: 'cabin_left_wall', minX: -21.4, maxX: -20.95, minZ: -12.55, maxZ: -7.45 },
+    { id: 'cabin_right_wall', minX: -16.05, maxX: -15.6, minZ: -12.55, maxZ: -7.45 },
+    { id: 'cabin_front_left', minX: -21.35, maxX: -19.25, minZ: -7.8, maxZ: -7.4 },
+    { id: 'cabin_front_right', minX: -17.75, maxX: -15.65, minZ: -7.8, maxZ: -7.4 },
+    // Bed 1 (always present) and Bed 2 (online co-op only)
+    { id: 'cabin_bed_1', minX: -20.75, maxX: -19.4, minZ: -11.8, maxZ: -9.5 },
+    {
+      id: 'cabin_bed_2',
+      minX: -17.6,
+      maxX: -16.25,
+      minZ: -11.8,
+      maxZ: -9.5,
+      enabled: Boolean(upgrades.isOnlineCoop),
+    },
   ];
 
-  if (upgrades.car_wash_expand) {
+  if (upgrades.car_wash && upgrades.car_wash_expand) {
     list.push(
       { id: 'car_wash_2_post_r', minX: 21.4, maxX: 21.9, minZ: -9.2, maxZ: -8.7 },
     );

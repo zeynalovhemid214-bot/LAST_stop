@@ -221,13 +221,32 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                 </div>
               </div>
 
-              <div className="p-4 rounded-lg bg-[#161f2d] border border-cyan-500/35 flex flex-wrap items-center justify-between gap-4">
+              <div
+                className={`p-4 rounded-lg border flex flex-wrap items-center justify-between gap-4 ${
+                  state.upgrades.car_wash
+                    ? 'bg-[#161f2d] border-cyan-500/35'
+                    : 'bg-[#111722] border-slate-800 opacity-70'
+                }`}
+              >
                 <div>
-                  <h3 className="font-bold text-sm text-cyan-300">Avtoyuma Qiyməti (1 Maşın)</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-sm text-cyan-300">Avtoyuma Qiyməti (1 Maşın)</h3>
+                    {!state.upgrades.car_wash && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-400 font-bold">
+                        Kilidli
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
-                    Su və köpük xərci: ${CAR_WASH_SUPPLY_COST.toFixed(2)} · Xalis gəlir: +$
-                    {(calculateEffectiveCarWashPrice(state) - CAR_WASH_SUPPLY_COST).toFixed(2)}
-                    {state.upgrades.car_wash_auto ? ' (+25% Avto Bonus)' : ''}
+                    {state.upgrades.car_wash ? (
+                      <>
+                        Su və köpük xərci: ${CAR_WASH_SUPPLY_COST.toFixed(2)} · Xalis gəlir: +$
+                        {(calculateEffectiveCarWashPrice(state) - CAR_WASH_SUPPLY_COST).toFixed(2)}
+                        {state.upgrades.car_wash_auto ? ' (+25% Avto Bonus)' : ''}
+                      </>
+                    ) : (
+                      'Qiyməti tənzimləmək üçün əvvəl "Avtoyuma Məntəqəsi" təkmilləşdirməsini açın.'
+                    )}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -235,8 +254,8 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                     type="button"
                     aria-label="Avtoyuma qiymətini azalt"
                     onClick={() => onChangeCarWashPrice(state.carWashPrice - 1)}
-                    disabled={state.carWashPrice <= CAR_WASH_MIN_PRICE}
-                    className="w-8 h-8 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer"
+                    disabled={!state.upgrades.car_wash || state.carWashPrice <= CAR_WASH_MIN_PRICE}
+                    className="w-8 h-8 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer disabled:cursor-not-allowed"
                   >
                     -
                   </button>
@@ -247,8 +266,8 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                     type="button"
                     aria-label="Avtoyuma qiymətini artır"
                     onClick={() => onChangeCarWashPrice(state.carWashPrice + 1)}
-                    disabled={state.carWashPrice >= CAR_WASH_MAX_PRICE}
-                    className="w-8 h-8 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer"
+                    disabled={!state.upgrades.car_wash || state.carWashPrice >= CAR_WASH_MAX_PRICE}
+                    className="w-8 h-8 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold cursor-pointer disabled:cursor-not-allowed"
                   >
                     +
                   </button>
@@ -327,8 +346,10 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {UPGRADES.map((upg) => {
                 const bought = state.upgrades[upg.id];
+                const prereqOk = !upg.unlockUpgrade || Boolean(state.upgrades[upg.unlockUpgrade]);
+                const prereqName = upg.unlockUpgrade ? UPGRADE_MAP[upg.unlockUpgrade]?.nameAz : null;
                 const levelOk = state.level >= upg.requiredLevel;
-                const canBuy = !bought && levelOk && state.money >= upg.price;
+                const canBuy = !bought && prereqOk && levelOk && state.money >= upg.price;
 
                 return (
                   <div
@@ -336,7 +357,9 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                     className={`p-4 rounded-lg border flex flex-col justify-between gap-3 ${
                       bought
                         ? 'bg-emerald-950/25 border-emerald-500/40'
-                        : 'bg-[#161f2d] border-slate-700/80'
+                        : !prereqOk
+                          ? 'bg-[#111722] border-slate-800 opacity-75'
+                          : 'bg-[#161f2d] border-slate-700/80'
                     }`}
                   >
                     <div>
@@ -349,6 +372,11 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                       <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
                         {upg.descriptionAz}
                       </p>
+                      {!prereqOk && prereqName && (
+                        <div className="mt-2 text-[11px] font-semibold text-amber-300/90">
+                          Tələb olunur: {prereqName}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-slate-800">
@@ -367,7 +395,11 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                           aria-label={`${upg.nameAz} al ($${upg.price})`}
                           className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed"
                         >
-                          {!levelOk ? `Səviyyə ${upg.requiredLevel} lazımdır` : 'Al'}
+                          {!prereqOk && prereqName
+                            ? `${prereqName} Kilidlidir`
+                            : !levelOk
+                              ? `Səviyyə ${upg.requiredLevel} lazımdır`
+                              : 'Al'}
                         </button>
                       )}
                     </div>
@@ -457,7 +489,9 @@ export const ManagementModal: React.FC<ManagementModalProps> = ({
                             className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed tabular-nums"
                           >
                             {!unlocked
-                              ? '2-ci Nasos Kilidlidir'
+                              ? reqUpgradeName
+                                ? `${reqUpgradeName} Kilidlidir`
+                                : 'Kilidlidir'
                               : `İşə Götür ($${worker.hireCost})`}
                           </button>
                         )}
